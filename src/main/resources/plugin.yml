@@ -1,13 +1,20 @@
 name: NovarisAC
-version: '1.0'
+version: '3.0'
 main: tr.novaris.novarisac.NovarisAC
 api-version: '1.21'
 author: FalconR7
 commands:
   novarisac:
-    description: NovarisAC ana komutu
+    description: NovarisAC durum ve bilgi komutu
+    permission: novarisac.admin
+  novaristest:
+    description: Lama ban animasyonunu ban atmadan test eder
+    usage: /novaristest <oyuncu>
     permission: novarisac.admin
 permissions:
+  novarisac.admin:
+    description: Tum NovarisAC komutlarini kullanir
+    default: op
   novarisac.alerts:
     description: Hile uyarilarini gorur
     default: op
