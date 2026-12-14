@@ -32,25 +32,24 @@ public class NovarisAC extends JavaPlugin implements Listener {
     private final Map<UUID, Integer> airTicks = new HashMap<>();
     private final Map<UUID, Long> lastFireworkBoost = new HashMap<>();
     private final Map<UUID, Float> lastYaw = new HashMap<>();
-    private final Set<UUID> punishingPlayers = new HashSet<>();
+    private final Map<UUID, Location> lockedLocations = new HashMap<>();
     private final Set<UUID> acLlamas = new HashSet<>();
 
     @Override
     public void onEnable() {
         Bukkit.getPluginManager().registerEvents(this, this);
-        getLogger().info("NovarisAC v2.2 (ElytraTarget + 14 Gün Lama Ban) aktif edildi!");
+        getLogger().info("NovarisAC v2.3 (LiteBans + Uçuran Lama Ban Sistemi) aktif edildi!");
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (command.getName().equalsIgnoreCase("novarisac")) {
-            sender.sendMessage("§b§lNovarisAC §8» §aGelişmiş Koruma & ElytraTarget & Lama Ban aktif! §7(v2.2)");
+            sender.sendMessage("§b§lNovarisAC §8» §aGelişmiş Koruma & LiteBans Lama Sistemi aktif! §7(v2.3)");
             return true;
         }
         return false;
     }
 
-    // Havai fişek veya Wind Charge kullanımını kaydet (Legit Elytra hızlanmasını ayırmak için)
     @EventHandler
     public void onFireworkUse(PlayerInteractEvent event) {
         Player player = event.getPlayer();
@@ -77,7 +76,7 @@ public class NovarisAC extends JavaPlugin implements Listener {
         }
 
         if (!(event.getDamager() instanceof Player attacker)) return;
-        if (punishingPlayers.contains(attacker.getUniqueId())) {
+        if (lockedLocations.containsKey(attacker.getUniqueId())) {
             event.setCancelled(true);
             return;
         }
@@ -88,9 +87,8 @@ public class NovarisAC extends JavaPlugin implements Listener {
         Vector direction = attacker.getLocation().getDirection().normalize();
         double dot = toTarget.dot(direction);
 
-        // ELYTRA TARGET KONTROLÜ (Havada süzülürken kilitlenme & imkansız açı/mesafe vuruşu)
+        // ELYTRA TARGET KONTROLÜ
         if (attacker.isGliding()) {
-            // Elytra ile uçarken 3.6 blok üzeri vuruş veya hedefe tam dönmeden vuruş (dot < 0.55)
             if (distance > 3.65 || (distance > 1.5 && dot < 0.55)) {
                 event.setCancelled(true);
                 flag(attacker, "ElytraTarget", String.format("Mesafe: %.2f | Açı: %.2f", distance, dot), 4);
@@ -98,21 +96,21 @@ public class NovarisAC extends JavaPlugin implements Listener {
             }
         }
 
-        // Normal Reach Kontrolü
+        // Reach Kontrolü
         if (distance > 3.55) {
             event.setCancelled(true);
             flag(attacker, "Reach", String.format("%.2f blok", distance), 3);
             return;
         }
 
-        // KillAura Bakış Açısı (Angle) Kontrolü
+        // KillAura Bakış Açısı Kontrolü
         if (distance > 1.8 && dot < 0.35) {
             event.setCancelled(true);
             flag(attacker, "KillAura (Açı)", "Bakmadan Vuruş", 3);
             return;
         }
 
-        // AutoClicker / Hızlı Vuruş Kontrolü
+        // AutoClicker Kontrolü
         long now = System.currentTimeMillis();
         long last = lastHitTime.getOrDefault(attacker.getUniqueId(), 0L);
         if (now - last < 45) {
@@ -130,19 +128,20 @@ public class NovarisAC extends JavaPlugin implements Listener {
         }
     }
 
-    // 2. ELYTRA TARGET HAREKET, FLY VE SPEED KONTROLÜ
+    // 2. TAM HAREKET KİLİDİ, ELYTRA TARGET, FLY VE SPEED KONTROLÜ
     @EventHandler
     public void onMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
 
-        // Ceza animasyonu sırasındaysa oyuncuyu kilitle
-        if (punishingPlayers.contains(uuid)) {
-            if (event.getFrom().getX() != event.getTo().getX() || event.getFrom().getZ() != event.getTo().getZ()) {
-                Location lock = event.getFrom().clone();
-                lock.setYaw(event.getTo().getYaw());
-                lock.setPitch(event.getTo().getPitch());
-                event.setTo(lock);
+        // CEZA ANİMASYONU SIRASINDA X, Y, Z TAMAMEN KİLİTLİ (Sadece etrafına bakabilir)
+        if (lockedLocations.containsKey(uuid)) {
+            Location locked = lockedLocations.get(uuid);
+            if (event.getTo().getX() != locked.getX() || event.getTo().getY() != locked.getY() || event.getTo().getZ() != locked.getZ()) {
+                Location freezeLoc = locked.clone();
+                freezeLoc.setYaw(event.getTo().getYaw());
+                freezeLoc.setPitch(event.getTo().getPitch());
+                event.setTo(freezeLoc);
             }
             return;
         }
@@ -158,20 +157,18 @@ public class NovarisAC extends JavaPlugin implements Listener {
         double dz = event.getTo().getZ() - event.getFrom().getZ();
         double horizontalSpeed = Math.hypot(dx, dz);
 
-        // ELYTRA TARGET HAREKET KONTROLÜ (Havai fişeksiz yapay ivme & ani kilitlenme dönüşü)
+        // ELYTRA TARGET HAREKET KONTROLÜ
         if (player.isGliding()) {
             airTicks.put(uuid, 0);
             long lastBoost = lastFireworkBoost.getOrDefault(uuid, 0L);
             boolean recentlyBoosted = (System.currentTimeMillis() - lastBoost) < 3500;
 
-            // Fişek basmadan yukarı doğru keskin yükselme veya aşırı yatay hız (ElytraTarget / ElytraFly)
             if (!recentlyBoosted && dy > 0.65 && horizontalSpeed > 0.9) {
                 event.setTo(event.getFrom());
                 flag(player, "ElytraTarget (Boost)", String.format("Y:%.2f Hız:%.2f", dy, horizontalSpeed), 3);
                 return;
             }
 
-            // ElytraTarget'ın hedef etrafında saniyede 180+ derece ani kafa kilitleme dönüşü
             float currentYaw = event.getTo().getYaw();
             float prevYaw = lastYaw.getOrDefault(uuid, currentYaw);
             float yawDiff = Math.abs(currentYaw - prevYaw);
@@ -210,7 +207,7 @@ public class NovarisAC extends JavaPlugin implements Listener {
     // UYARI VE LAMA BAN ŞOVU BAŞLATICI
     private void flag(Player player, String check, String info, int addVl) {
         UUID uuid = player.getUniqueId();
-        if (punishingPlayers.contains(uuid)) return;
+        if (lockedLocations.containsKey(uuid)) return;
 
         int vl = violations.getOrDefault(uuid, 0) + addVl;
         violations.put(uuid, vl);
@@ -230,8 +227,13 @@ public class NovarisAC extends JavaPlugin implements Listener {
 
     private void startLlamaBanSequence(Player target, String reason) {
         UUID uuid = target.getUniqueId();
-        punishingPlayers.add(uuid);
-        target.setGliding(false); // Havadaysa süzülmeyi durdur ki lamalar etrafında dursun
+        target.setGliding(false);
+        target.setGravity(false); // Yerçekimini kapat ki düşmesin
+        target.setVelocity(new Vector(0, 0, 0));
+
+        // Oyuncunun kilitleneceği başlangıç konumu
+        Location baseLoc = target.getLocation().clone();
+        lockedLocations.put(uuid, baseLoc);
 
         Title title = Title.title(
                 Component.text("§c§lHile açtığın için mutlu musun?"),
@@ -239,20 +241,20 @@ public class NovarisAC extends JavaPlugin implements Listener {
                 Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(4), Duration.ofMillis(300))
         );
         target.showTitle(title);
-        target.playSound(target.getLocation(), Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
+        target.playSound(baseLoc, Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
 
         List<Llama> spawnedLlamas = new ArrayList<>();
-        Location center = target.getLocation();
         double radius = 2.8;
 
         for (int i = 0; i < 6; i++) {
             double angle = 2 * Math.PI * i / 6;
-            double x = center.getX() + radius * Math.cos(angle);
-            double z = center.getZ() + radius * Math.sin(angle);
-            Location spawnLoc = new Location(center.getWorld(), x, center.getY(), z);
+            double x = baseLoc.getX() + radius * Math.cos(angle);
+            double z = baseLoc.getZ() + radius * Math.sin(angle);
+            Location spawnLoc = new Location(baseLoc.getWorld(), x, baseLoc.getY(), z);
 
-            Llama llama = (Llama) center.getWorld().spawnEntity(spawnLoc, EntityType.LLAMA);
+            Llama llama = (Llama) baseLoc.getWorld().spawnEntity(spawnLoc, EntityType.LLAMA);
             llama.setInvulnerable(true);
+            llama.setGravity(false); // Lamalar da havada dursun
             llama.setAdult();
             llama.setColor(Llama.Color.values()[i % Llama.Color.values().length]);
             llama.setCustomName("§b§lNovarisAC §cGardiyanı");
@@ -262,6 +264,7 @@ public class NovarisAC extends JavaPlugin implements Listener {
             spawnedLlamas.add(llama);
         }
 
+        // Lamalar ve Oyuncu 4 Saniye Boyunca Havaya Yükselsin (Uçsun)
         new BukkitRunnable() {
             int ticks = 0;
 
@@ -272,25 +275,39 @@ public class NovarisAC extends JavaPlugin implements Listener {
                         acLlamas.remove(l.getUniqueId());
                         if (l.isValid()) l.remove();
                     }
-                    punishingPlayers.remove(uuid);
-
+                    lockedLocations.remove(uuid);
                     if (target.isOnline()) {
-                        Bukkit.broadcast(Component.text("§b§lNovarisAC §8» §c" + target.getName() + " §7lamalar tarafından tükürülerek §e14 gün §7yasaklandı! §8(§e" + reason + "§8)"));
-                        target.ban("§b§lNovarisAC\n\n§cHile açtığın için mutlu musun?\n§eO zaman ban zamanı!\n\n§7Süre: §e14 Gün\n§7Sebep: §f" + reason, Duration.ofDays(14), "NovarisAC");
+                        target.setGravity(true);
+                    }
+
+                    // LiteBans Üzerinden 14 Gün Ban At ("Hile Kullanımı" sebebiyle)
+                    if (target.isOnline()) {
+                        Bukkit.broadcast(Component.text("§b§lNovarisAC §8» §c" + target.getName() + " §7lamalar tarafından gökyüzüne uçurularak yasaklandı! §8(§e" + reason + "§8)"));
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "litebans:ban " + target.getName() + " 14d Hile Kullanımı");
                     }
                     cancel();
                     return;
                 }
 
-                double rotationOffset = ticks * 0.12;
+                // Her adımda oyuncuyu ve kilitli konumu yukarı doğru uçur (+0.22 blok)
+                Location currentLocked = lockedLocations.get(uuid);
+                if (currentLocked != null) {
+                    currentLocked.add(0, 0.22, 0);
+                    Location tpLoc = currentLocked.clone();
+                    tpLoc.setYaw(target.getLocation().getYaw());
+                    tpLoc.setPitch(target.getLocation().getPitch());
+                    target.teleport(tpLoc);
+                }
+
+                double rotationOffset = ticks * 0.14;
                 for (int i = 0; i < spawnedLlamas.size(); i++) {
                     Llama llama = spawnedLlamas.get(i);
                     if (!llama.isValid()) continue;
 
                     double angle = (2 * Math.PI * i / spawnedLlamas.size()) + rotationOffset;
-                    double x = target.getLocation().getX() + radius * Math.cos(angle);
-                    double z = target.getLocation().getZ() + radius * Math.sin(angle);
-                    Location nextLoc = new Location(target.getWorld(), x, target.getLocation().getY(), z);
+                    double x = currentLocked.getX() + radius * Math.cos(angle);
+                    double z = currentLocked.getZ() + radius * Math.sin(angle);
+                    Location nextLoc = new Location(currentLocked.getWorld(), x, currentLocked.getY(), z);
 
                     Vector dir = target.getEyeLocation().toVector().subtract(nextLoc.toVector()).normalize();
                     nextLoc.setDirection(dir);
@@ -310,16 +327,18 @@ public class NovarisAC extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        UUID uuid = event.getPlayer().getUniqueId();
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
         violations.remove(uuid);
         lastHitTime.remove(uuid);
         airTicks.remove(uuid);
         lastFireworkBoost.remove(uuid);
         lastYaw.remove(uuid);
 
-        if (punishingPlayers.remove(uuid)) {
-            Date expireDate = Date.from(java.time.Instant.now().plus(Duration.ofDays(14)));
-            Bukkit.getBanList(BanList.Type.NAME).addBan(event.getPlayer().getName(), "§b§lNovarisAC §8» §cLama Ban Kaçışı! (14 Gün)", expireDate, "NovarisAC");
+        // Oyuncu animasyon sırasında kaçarsa yine LiteBans üzerinden banlanır
+        if (lockedLocations.remove(uuid) != null) {
+            player.setGravity(true);
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "litebans:ban " + player.getName() + " 14d Hile Kullanımı");
         }
     }
 }
