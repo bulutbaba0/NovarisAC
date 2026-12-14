@@ -1,0 +1,16 @@
+name: NovarisAC
+version: '1.0'
+main: tr.novaris.novarisac.NovarisAC
+api-version: '1.21'
+author: FalconR7
+commands:
+  novarisac:
+    description: NovarisAC ana komutu
+    permission: novarisac.admin
+permissions:
+  novarisac.alerts:
+    description: Hile uyarilarini gorur
+    default: op
+  novarisac.bypass:
+    description: Hile korumasindan muaf olur
+    default: false
